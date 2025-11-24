@@ -1,0 +1,313 @@
+
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+    provider = "prisma-client-js"
+    binaryTargets = ["native", "linux-musl-arm64-openssl-3.0.x"]
+}
+
+datasource db {
+    provider = "postgresql"
+    url      = env("DATABASE_URL")
+}
+
+enum SubscriptionPlan {
+  BASIC
+  PRO
+  ULTRA
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  INACTIVE
+  CANCELED
+  PAST_DUE
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?
+  
+  // Dados do perfil fitness
+  age              Int?
+  weight           Float?
+  height           Float?
+  gender           String?   // "Masculino", "Feminino"
+  goal             String?   // "ganho de massa", "emagrecimento", "manutenção", "ganhar força", "melhorar a resistência"
+  fitnessLevel     String?   @map("fitness_level") // "iniciante", "intermediário", "avançado"
+  dietPreference   String?   @map("diet_preference") // "onívoro", "vegetariano", "vegano"
+  dailyWaterGoal   Float?    @default(2.0) @map("daily_water_goal") // Meta diária de água em litros
+  preparationTime  Int?      @default(10) @map("preparation_time") // Tempo de preparação antes dos exercícios em segundos
+  
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  accounts        Account[]
+  sessions        Session[]
+  workouts        Workout[]
+  meals           Meal[]
+  progress        Progress[]
+  weeklyRoutines  WeeklyRoutine[]
+  aiUsage         AiUsage[]
+  subscription    Subscription?
+  waterIntakes    WaterIntake[] @relation("UserWaterIntakes")
+  workoutCompletions WorkoutCompletion[] @relation("UserWorkoutCompletions")
+  mealCompletions MealCompletion[] @relation("UserMealCompletions")
+}
+
+model AiUsage {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  month      String   // Format: "YYYY-MM" (ex: "2025-11")
+  count      Int      @default(0) // Legacy: Number of AI requests (will map to textCount)
+  textCount  Int      @default(0) @map("text_count") // Number of text AI requests this month
+  tokenCount Int      @default(0) @map("token_count") // Total tokens used this month
+  imageCount Int      @default(0) @map("image_count") // Number of images generated this month
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, month])
+}
+
+model Subscription {
+  id                  String              @id @default(cuid())
+  userId              String              @unique @map("user_id")
+  plan                SubscriptionPlan    @default(BASIC)
+  status              SubscriptionStatus  @default(ACTIVE)
+  stripeCustomerId    String?             @unique @map("stripe_customer_id")
+  stripeSubscriptionId String?            @unique @map("stripe_subscription_id")
+  stripePriceId       String?             @map("stripe_price_id")
+  currentPeriodStart  DateTime?           @map("current_period_start")
+  currentPeriodEnd    DateTime?           @map("current_period_end")
+  cancelAtPeriodEnd   Boolean             @default(false) @map("cancel_at_period_end")
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  email     String
+  token     String   @unique
+  expires   DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  @@index([email])
+}
+
+model VerificationCode {
+  id        String   @id @default(cuid())
+  email     String
+  code      String   // Código de 6 dígitos
+  type      String   // "signup", "change_email", "change_password"
+  expires   DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  @@index([email, type])
+  @@index([code])
+}
+
+model Exercise {
+  id              String   @id @default(cuid())
+  workoutId       String   @map("workout_id")
+  name            String
+  rounds          Int      @default(1)
+  executionType   String   @map("execution_type") // "time" ou "reps"
+  executionValue  Int      @map("execution_value") // segundos ou número de repetições
+  restTime        Int?     @map("rest_time") // tempo de descanso em segundos (opcional)
+  order           Int      @default(0) // ordem do exercício no treino
+  imageUrl        String?  @map("image_url") // URL da imagem do exercício
+  description     String?  @db.Text // Descrição detalhada de como executar o exercício
+  createdAt       DateTime @default(now()) @map("created_at")
+  
+  workout Workout @relation("WorkoutExercises", fields: [workoutId], references: [id], onDelete: Cascade)
+}
+
+model Meal {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  planName    String   @map("plan_name")
+  meals       String   @map("meals_json") @db.Text // JSON com refeições do dia (compatibilidade)
+  macros      String   @map("macros_json") @db.Text // JSON com proteínas, carboidratos, gorduras, calorias
+  createdAt   DateTime @default(now()) @map("created_at")
+  
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mealItems   MealItem[] @relation("MealMealItems")
+  weeklyRoutineDays WeeklyRoutineDay[]
+}
+
+model MealItem {
+  id          String   @id @default(cuid())
+  mealId      String   @map("meal_id")
+  name        String   // Nome da refeição (ex: "Café da Manhã", "Almoço")
+  order       Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  
+  meal        Meal     @relation("MealMealItems", fields: [mealId], references: [id], onDelete: Cascade)
+  foods       Food[]   @relation("MealItemFoods")
+  completions MealCompletion[] @relation("MealItemCompletions")
+}
+
+model Food {
+  id          String   @id @default(cuid())
+  mealItemId  String   @map("meal_item_id")
+  name        String   // Nome do alimento
+  quantity    Float    // Quantidade em gramas ou ml
+  unit        String   @default("g") // "g" ou "ml"
+  calories    Float    // Calorias do alimento
+  protein     Float?   // Proteínas (opcional)
+  carbs       Float?   // Carboidratos (opcional)
+  fats        Float?   // Gorduras (opcional)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  
+  mealItem    MealItem @relation("MealItemFoods", fields: [mealItemId], references: [id], onDelete: Cascade)
+}
+
+model Progress {
+  id                String   @id @default(cuid())
+  userId            String   @map("user_id")
+  date              DateTime @default(now())
+  weight            Float?
+  measurements      String?  @map("measurements_json") @db.Text // JSON com medidas: cintura, braço, perna, etc
+  workoutCompleted  Boolean  @default(false) @map("workout_completed")
+  notes             String?
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model WaterIntake {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  date      DateTime @default(now()) // Data e hora do registro
+  amount    Float    // Quantidade em ml
+  notes     String?  // Observações opcionais
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  user User @relation("UserWaterIntakes", fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, date])
+}
+
+model WorkoutCompletion {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  workoutId  String   @map("workout_id")
+  date       DateTime @default(now())
+  notes      String?  @db.Text // Observações do usuário
+  createdAt  DateTime @default(now()) @map("created_at")
+  
+  user    User    @relation("UserWorkoutCompletions", fields: [userId], references: [id], onDelete: Cascade)
+  workout Workout @relation("WorkoutCompletions", fields: [workoutId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, date])
+  @@index([workoutId])
+}
+
+model MealCompletion {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  mealItemId String  @map("meal_item_id")
+  date      DateTime @default(now())
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  user     User     @relation("UserMealCompletions", fields: [userId], references: [id], onDelete: Cascade)
+  mealItem MealItem @relation("MealItemCompletions", fields: [mealItemId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, date])
+}
+
+model WeeklyRoutine {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  name        String
+  description String?
+  schedule    String   @map("schedule_json") @db.Text // JSON com rotina semanal (compatibilidade)
+  isActive    Boolean  @default(false) @map("is_active") // Define se esta é a rotina ativa
+  createdAt   DateTime @default(now()) @map("created_at")
+  
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  days        WeeklyRoutineDay[]  @relation("WeeklyRoutineDays")
+}
+
+model WeeklyRoutineDay {
+  id              String   @id @default(cuid())
+  routineId       String   @map("routine_id")
+  dayOfWeek       String   @map("day_of_week") // monday, tuesday, wednesday, etc
+  mealId          String?  @map("meal_id") // Apenas uma dieta por dia
+  createdAt       DateTime @default(now()) @map("created_at")
+  
+  routine         WeeklyRoutine @relation("WeeklyRoutineDays", fields: [routineId], references: [id], onDelete: Cascade)
+  meal            Meal?         @relation(fields: [mealId], references: [id], onDelete: SetNull)
+  workouts        WorkoutAssignment[] @relation("DayWorkouts")
+}
+
+model WorkoutAssignment {
+  id              String   @id @default(cuid())
+  routineDayId    String   @map("routine_day_id")
+  workoutId       String   @map("workout_id")
+  order           Int      @default(0)
+  createdAt       DateTime @default(now()) @map("created_at")
+  
+  routineDay      WeeklyRoutineDay @relation("DayWorkouts", fields: [routineDayId], references: [id], onDelete: Cascade)
+  workout         Workout          @relation("WorkoutAssignments", fields: [workoutId], references: [id], onDelete: Cascade)
+}
+
+model Workout {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  name          String
+  description   String?
+  exercises     String   @map("exercises_json") @db.Text // JSON com array de exercícios (para compatibilidade com treinos antigos)
+  restBetweenExercises String? @default("[]") @map("rest_between_exercises_json") @db.Text // JSON array com tempos de descanso entre exercícios em segundos
+  createdAt     DateTime @default(now()) @map("created_at")
+  
+  user              User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercisesList     Exercise[]           @relation("WorkoutExercises")
+  workoutAssignments WorkoutAssignment[] @relation("WorkoutAssignments")
+  completions       WorkoutCompletion[]  @relation("WorkoutCompletions")
+}
